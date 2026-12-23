@@ -142,6 +142,27 @@ if (result.resolved && "sku_id" in result) {
 Each method accepts a final `RequestOptions` argument: `{ signal, timeoutMs, maxRetries,
 requestId }`. A `requestId` is sent as `x-request-id`, so your logs and the API's agree.
 
+## Vercel AI SDK
+
+Install the optional peers in your application with `npm install ai zod@^4.3.0`.
+The regular `@cartiq/sdk` import works without either package.
+
+```ts
+import { CartIQ } from "@cartiq/sdk";
+import { cartiqTools } from "@cartiq/sdk/ai";
+
+const tools = cartiqTools(new CartIQ(), { only: ["search", "price_history"] });
+```
+
+Pass `tools` to `generateText` or `streamText`. Use API tool names in `only`.
+Omit it for all tools or pass `[]` for none. Descriptions and input constraints
+come from the bundled OpenAPI spec. The client supplies the market and handles retries.
+An API refusal becomes a `{ code, error }` tool result the model can act on.
+Connection failures, timeouts and unexpected responses still throw.
+
+[Run the multi-step example](examples/ai-sdk.ts) with `CARTIQ_API_KEY` and
+`AI_GATEWAY_API_KEY` set. It calls external services and can incur usage charges.
+
 ## Errors
 
 Every refusal is thrown as a `CartIQError`:

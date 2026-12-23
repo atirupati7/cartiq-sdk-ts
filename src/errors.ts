@@ -147,7 +147,7 @@ export function errorFromResponse(status: number, headers: Headers, bodyText: st
   });
 }
 
-function isRefusal(body: unknown): body is { code: string; error: string } {
+export function isRefusal(body: unknown): body is { code: string; error: string } {
   return (
     typeof body === "object" &&
     body !== null &&

@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Add `@cartiq/sdk/ai` to expose CartIQ tools to the Vercel AI SDK with optional peers.
 - CI smoke-tests the built package on Node.js 18 and 20, Bun and Deno, in addition to the full suite on Node.js 22 and 24.
 
 ## 0.1.0
