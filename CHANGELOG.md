@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Negative or non-finite `maxRetries`, `maxRetryDelayMs` and `timeoutMs` throw `RangeError` instead of retrying forever or disabling waits (#25).
 - Handle rejected async `onResponse` hooks without losing successful responses (#26).
 
 - Add `@cartiq/sdk/ai` to expose CartIQ tools to the Vercel AI SDK with optional peers.

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CartIQError } from "../src/index.js";
+import { CartIQ, CartIQError } from "../src/index.js";
 import { client, json, refusal } from "./helpers.js";
 
 beforeEach(() => {
@@ -14,6 +14,89 @@ async function settle<T>(promise: Promise<T>): Promise<T | CartIQError> {
   await vi.runAllTimersAsync();
   return caught;
 }
+
+describe("numeric options", () => {
+  const invalidNumbers = [NaN, Infinity, -Infinity, -1, -5];
+
+  for (const name of ["maxRetries", "maxRetryDelayMs", "timeoutMs"] as const) {
+    it.each(invalidNumbers)(`rejects client ${name}: %s before fetch`, (value) => {
+      const fetch = vi.fn();
+      expect(() => new CartIQ({ [name]: value, fetch })).toThrow(RangeError);
+      expect(() => new CartIQ({ [name]: value, fetch })).toThrow(name);
+      expect(fetch).not.toHaveBeenCalled();
+    });
+  }
+
+  it.each([0.5, 1.5])("rejects fractional client maxRetries: %s", (maxRetries) => {
+    expect(() => client({ maxRetries })).toThrow(RangeError);
+    expect(() => client({ maxRetries })).toThrow("maxRetries");
+  });
+
+  for (const name of ["maxRetries", "timeoutMs"] as const) {
+    it.each(invalidNumbers)(`rejects per-call ${name}: %s before fetch`, async (value) => {
+      const { cartiq, calls } = client();
+      await expect(cartiq.request("describe", undefined, { [name]: value })).rejects.toThrow(
+        RangeError,
+      );
+      await expect(cartiq.request("describe", undefined, { [name]: value })).rejects.toThrow(name);
+      expect(calls).toHaveLength(0);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+  }
+
+  it.each([0.5, 1.5])("rejects fractional per-call maxRetries: %s", async (maxRetries) => {
+    const { cartiq, calls } = client();
+    await expect(cartiq.request("describe", undefined, { maxRetries })).rejects.toThrow(RangeError);
+    await expect(cartiq.request("describe", undefined, { maxRetries })).rejects.toThrow(
+      "maxRetries",
+    );
+    expect(calls).toHaveLength(0);
+  });
+
+  it("accepts zero for all client options and per-call overrides", async () => {
+    const { cartiq, calls } = client({ maxRetries: 0, maxRetryDelayMs: 0, timeoutMs: 0 });
+    await expect(cartiq.request("describe")).resolves.toEqual({});
+    await expect(
+      cartiq.request("describe", undefined, { maxRetries: 0, timeoutMs: 0 }),
+    ).resolves.toEqual({});
+    expect(calls).toHaveLength(2);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("zero per-call retries disables the client retry budget", async () => {
+    const { cartiq, calls } = client({ maxRetries: 2 }, refusal("draining", 503));
+    await expect(cartiq.request("describe", undefined, { maxRetries: 0 })).rejects.toBeInstanceOf(
+      CartIQError,
+    );
+    expect(calls).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("zero maxRetryDelayMs retries without a backoff wait", async () => {
+    const { cartiq, calls } = client(
+      { maxRetryDelayMs: 0 },
+      refusal("draining", 503),
+      json({ ok: true }),
+    );
+    const pending = cartiq.describe();
+    await vi.advanceTimersByTimeAsync(0);
+    await expect(pending).resolves.toEqual({ ok: true });
+    expect(calls).toHaveLength(2);
+  });
+
+  it("zero timeout disables the client or per-call timer", async () => {
+    for (const perCall of [false, true]) {
+      const { cartiq } = client({ timeoutMs: perCall ? 5 : 0 }, async () => {
+        expect(vi.getTimerCount()).toBe(0);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        return json({ ok: true });
+      });
+      const pending = cartiq.request("describe", undefined, perCall ? { timeoutMs: 0 } : {});
+      await vi.advanceTimersByTimeAsync(10);
+      await expect(pending).resolves.toEqual({ ok: true });
+    }
+  });
+});
 
 describe("retries", () => {
   it.each(["jurisdiction_not_ready", "draining", "unavailable", "internal", "timeout"])(
