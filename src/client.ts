@@ -117,6 +117,16 @@ interface ResolvedOptions {
 const BACKOFF_BASE_MS = 500;
 const BACKOFF_CAP_MS = 8_000;
 
+function checkNonNegative(name: string, value: number): number {
+  if (!Number.isFinite(value) || value < 0) {
+    throw new RangeError(`${name} must be a finite non-negative number`);
+  }
+  if (name === "maxRetries" && !Number.isInteger(value)) {
+    throw new RangeError(`${name} must be an integer`);
+  }
+  return value;
+}
+
 function env(name: string): string | undefined {
   const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
   const value = proc?.env?.[name];
@@ -187,9 +197,9 @@ export class CartIQ {
       market: options.market ?? env("CARTIQ_MARKET") ?? DEFAULT_MARKET,
       baseUrl: (options.baseUrl ?? env("CARTIQ_API_URL") ?? DEFAULT_BASE_URL).replace(/\/+$/, ""),
       fetch: fetchImpl,
-      timeoutMs: options.timeoutMs ?? 30_000,
-      maxRetries: Math.max(0, options.maxRetries ?? 2),
-      maxRetryDelayMs: options.maxRetryDelayMs ?? 60_000,
+      timeoutMs: checkNonNegative("timeoutMs", options.timeoutMs ?? 30_000),
+      maxRetries: checkNonNegative("maxRetries", options.maxRetries ?? 2),
+      maxRetryDelayMs: checkNonNegative("maxRetryDelayMs", options.maxRetryDelayMs ?? 60_000),
       headers: { ...options.headers },
       onResponse: options.onResponse,
     };
@@ -233,8 +243,8 @@ export class CartIQ {
       headers["user-agent"] = `cartiq-sdk-ts/${VERSION}`;
     }
 
-    const maxRetries = Math.max(0, options.maxRetries ?? o.maxRetries);
-    const timeoutMs = options.timeoutMs ?? o.timeoutMs;
+    const maxRetries = checkNonNegative("maxRetries", options.maxRetries ?? o.maxRetries);
+    const timeoutMs = checkNonNegative("timeoutMs", options.timeoutMs ?? o.timeoutMs);
 
     for (let attempt = 0; ; attempt++) {
       let error: CartIQError;
