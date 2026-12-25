@@ -87,8 +87,11 @@ export interface CartIQOptions {
   maxRetryDelayMs?: number | undefined;
   /** Extra headers sent with every request. */
   headers?: Record<string, string> | undefined;
-  /** Called after every HTTP response, including refused ones and retried ones. */
-  onResponse?: ((info: ResponseInfo) => void) | undefined;
+  /**
+   * Called after each response, including refusals and retries. Async hooks run
+   * without blocking the request. Rejections are logged. Synchronous throws propagate.
+   */
+  onResponse?: ((info: ResponseInfo) => void | Promise<void>) | undefined;
 }
 
 export interface RequestOptions {
@@ -111,11 +114,21 @@ interface ResolvedOptions {
   maxRetries: number;
   maxRetryDelayMs: number;
   headers: Record<string, string>;
-  onResponse: ((info: ResponseInfo) => void) | undefined;
+  onResponse: ((info: ResponseInfo) => void | Promise<void>) | undefined;
 }
 
 const BACKOFF_BASE_MS = 500;
 const BACKOFF_CAP_MS = 8_000;
+
+function checkNonNegative(name: string, value: number): number {
+  if (!Number.isFinite(value) || value < 0) {
+    throw new RangeError(`${name} must be a finite non-negative number`);
+  }
+  if (name === "maxRetries" && !Number.isInteger(value)) {
+    throw new RangeError(`${name} must be an integer`);
+  }
+  return value;
+}
 
 function env(name: string): string | undefined {
   const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
@@ -187,9 +200,9 @@ export class CartIQ {
       market: options.market ?? env("CARTIQ_MARKET") ?? DEFAULT_MARKET,
       baseUrl: (options.baseUrl ?? env("CARTIQ_API_URL") ?? DEFAULT_BASE_URL).replace(/\/+$/, ""),
       fetch: fetchImpl,
-      timeoutMs: options.timeoutMs ?? 30_000,
-      maxRetries: Math.max(0, options.maxRetries ?? 2),
-      maxRetryDelayMs: options.maxRetryDelayMs ?? 60_000,
+      timeoutMs: checkNonNegative("timeoutMs", options.timeoutMs ?? 30_000),
+      maxRetries: checkNonNegative("maxRetries", options.maxRetries ?? 2),
+      maxRetryDelayMs: checkNonNegative("maxRetryDelayMs", options.maxRetryDelayMs ?? 60_000),
       headers: { ...options.headers },
       onResponse: options.onResponse,
     };
@@ -233,8 +246,8 @@ export class CartIQ {
       headers["user-agent"] = `cartiq-sdk-ts/${VERSION}`;
     }
 
-    const maxRetries = Math.max(0, options.maxRetries ?? o.maxRetries);
-    const timeoutMs = options.timeoutMs ?? o.timeoutMs;
+    const maxRetries = checkNonNegative("maxRetries", options.maxRetries ?? o.maxRetries);
+    const timeoutMs = checkNonNegative("timeoutMs", options.timeoutMs ?? o.timeoutMs);
 
     for (let attempt = 0; ; attempt++) {
       let error: CartIQError;
@@ -312,7 +325,7 @@ export class CartIQ {
       const requestId = response.headers.get("x-request-id") ?? undefined;
       const limit = intHeader(response.headers, "x-ratelimit-limit");
       const remaining = intHeader(response.headers, "x-ratelimit-remaining");
-      this.#options.onResponse?.({
+      const hook = this.#options.onResponse?.({
         tool,
         market,
         url,
@@ -322,6 +335,12 @@ export class CartIQ {
           limit !== undefined && remaining !== undefined ? { limit, remaining } : undefined,
         attempt,
       });
+
+      if (hook) {
+        Promise.resolve(hook).catch((error) => {
+          console.warn("CartIQ: onResponse hook rejected", error);
+        });
+      }
 
       let text: string;
       try {
